@@ -4,7 +4,8 @@
  * no se sirve. Si el navegador reinicia este worker, el llavero se pierde y la navegación vuelve a
  * boveda.html, que lo reenvía desde la sesión de la pestaña. */
 "use strict";
-const PUBLICOS = new Set(["boveda.html", "boveda.json", "sw.js", "solicitar.html", "robots.txt", "404.html", "favicon.ico"]);
+const PUBLICOS = new Set(["boveda.html", "boveda.json", "sw.js", "solicitar.html", "robots.txt", "404.html", "favicon.ico",
+                          "LICENSE.md", "AVISO_DATOS_PERSONALES.md", "assets/js/reloj_tcds_adorno.js"]);
 let LLAVERO = null;   // {ruta: [blob, llaveB64, ivB64, mime]}
 let META = null;      // {inicio, nombre, ...}
 const CACHE_LLAVES = new Map();
