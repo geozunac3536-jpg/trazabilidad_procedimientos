@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
+<title>Bóveda cifrada · Trazabilidad documental</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; padding:1.2rem; background:#f1f5f9; color:#0f172a;
+         font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .card { width:100%; max-width:560px; background:#fff; border:1px solid #e2e8f0; border-top:4px solid #1e3a8a; border-radius:.75rem; padding:1.5rem; box-shadow:0 10px 30px rgba(15,23,42,.08); }
+  h1 { font-size:1.15rem; margin:.2rem 0 .6rem; }
+  p, li { font-size:.9rem; line-height:1.5; color:#334155; }
+  label { display:block; font-size:.8rem; font-weight:600; margin:.6rem 0 .3rem; }
+  input[type=text], input[type=password] { width:100%; padding:.6rem .7rem; border:1px solid #cbd5e1; border-radius:.45rem; font-size:.95rem; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  button { width:100%; margin-top:.9rem; padding:.7rem; border:0; border-radius:.45rem; background:#1e3a8a; color:#fff; font-weight:700; font-size:.92rem; }
+  button:disabled { opacity:.6; }
+  .msg { margin-top:.7rem; font-size:.85rem; min-height:1.2em; color:#b91c1c; }
+  .aviso { background:#f8fafc; border:1px solid #e2e8f0; border-radius:.5rem; padding:.8rem 1rem; max-height:52vh; overflow:auto; }
+  .pie { margin-top:1rem; padding-top:.8rem; border-top:1px solid #e2e8f0; font-size:.76rem; color:#64748b; }
+  .chk { display:flex; gap:.5rem; align-items:flex-start; margin-top:.8rem; font-size:.86rem; }
+  .oculto { display:none; }
+</style>
+</head>
+<body>
+<div class="card" id="paso1">
+  <h1>Acceso restringido a documentación procesal</h1>
+  <p>Este sitio está cifrado. Su contenido sólo se descifra en este navegador con el pase que se le entregó; sin pase no es legible.</p>
+  <form id="f1" autocomplete="off">
+    <label for="pase">Pase de acceso</label>
+    <input id="pase" type="password" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" required>
+    <label for="quien">Nombre y cargo de quien consulta</label>
+    <input id="quien" type="text" placeholder="Nombre · cargo · órgano o representación" required>
+    <button id="b1" type="submit">Abrir</button>
+    <div class="msg" id="m1" role="alert"></div>
+  </form>
+  <div class="pie">Titular: Genaro Carrasco Ozuna · ORCID 0009-0005-6358-9910 · Solicitudes de pase: geozunac3536@gmail.com</div>
+</div>
+
+<div class="card oculto" id="paso2">
+  <h1 id="t2">Aviso de privacidad</h1>
+  <div class="aviso" id="avisoTexto"></div>
+  <label class="chk"><input type="checkbox" id="acepto"> <span>He leído el aviso y acepto usar la información sólo para los fines ahí señalados.</span></label>
+  <button id="b2" disabled>Continuar</button>
+  <div class="msg" id="m2" role="alert"></div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  const K_LLAVERO = "gco_boveda_llavero_v3", K_META = "gco_boveda_meta_v3", K_GATE = "gco_trazabilidad_sesion_v1";
+  const $ = (id) => document.getElementById(id);
+  const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  const params = new URLSearchParams(location.search);
+  const destino = params.get("r");
+
+  async function provisionar(llavero, meta) {
+    if (!("serviceWorker" in navigator)) throw new Error("Este navegador no permite abrir la bóveda (falta Service Worker).");
+    const reg = await navigator.serviceWorker.register("sw.js", { scope: "./" });
+    await navigator.serviceWorker.ready;
+    const sw = reg.active || navigator.serviceWorker.controller;
+    await new Promise((ok) => {
+      const t = setTimeout(ok, 1500);
+      navigator.serviceWorker.addEventListener("message", (e) => { if (e.data && e.data.tipo === "listo") { clearTimeout(t); ok(); } }, { once: true });
+      sw.postMessage({ tipo: "llavero", llavero, meta });
+    });
+    location.replace(destino || meta.inicio);
+  }
+
+  async function abrir(pase, quien) {
+    const limpio = pase.trim().toUpperCase().replace(/\s+/g, "");
+    const id = limpio.split("-")[0];
+    const B = await (await fetch("boveda.json", { cache: "no-store" })).json();
+    const slot = B.ranuras[id];
+    if (!slot) throw new Error("Pase no reconocido.");
+    const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(limpio), "PBKDF2", false, ["deriveKey"]);
+    const kek = await crypto.subtle.deriveKey({ name: "PBKDF2", salt: b64(slot.sal), iterations: B.iteraciones, hash: "SHA-256" },
+                                              base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+    let claro;
+    try { claro = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(slot.iv) }, kek, b64(slot.ct)); }
+    catch (_) { throw new Error("Pase no reconocido."); }
+    const anillo = JSON.parse(new TextDecoder().decode(claro));
+    return { llavero: anillo.archivos, meta: Object.assign({}, anillo.meta, { quien }) };
+  }
+
+  function registrarSesion(meta) {
+    try {
+      localStorage.setItem(K_GATE, JSON.stringify({
+        id_pase: meta.id, perfil: meta.rol, hash_credencial: "boveda-v3",
+        nombre_declarado: meta.quien, dependencia_declarada: meta.nombre || meta.rol,
+        expediente_motivo: meta.capa === 2 ? "Segunda capa · aviso de privacidad aceptado" : "Primera capa",
+        fecha_apertura_utc: new Date().toISOString()
+      }));
+    } catch (_) {}
+  }
+
+  async function continuar(r) {
+    sessionStorage.setItem(K_LLAVERO, JSON.stringify(r.llavero));
+    sessionStorage.setItem(K_META, JSON.stringify(r.meta));
+    registrarSesion(r.meta);
+    await provisionar(r.llavero, r.meta);
+  }
+
+  async function iniciar() {
+    if (!window.crypto || !crypto.subtle) { $("m1").textContent = "Abra esta página por HTTPS para poder descifrar."; return; }
+    // 1) sesión ya abierta en esta pestaña: reenviar el llavero al service worker
+    const ll = sessionStorage.getItem(K_LLAVERO), me = sessionStorage.getItem(K_META);
+    if (ll && me) { try { await provisionar(JSON.parse(ll), JSON.parse(me)); return; } catch (_) {} }
+    // 2) pase en el fragmento (#pase=...), que nunca viaja al servidor
+    const frag = new URLSearchParams(location.hash.slice(1));
+    if (frag.get("pase")) { $("pase").value = frag.get("pase"); history.replaceState(null, "", location.pathname + location.search); }
+    $("f1").addEventListener("submit", async (ev) => {
+      ev.preventDefault(); $("b1").disabled = true; $("m1").style.color = "#1e3a8a"; $("m1").textContent = "Verificando el pase y descifrando…";
+      try {
+        const r = await abrir($("pase").value, $("quien").value.trim());
+        if (r.meta.aviso) {
+          $("paso1").classList.add("oculto"); $("paso2").classList.remove("oculto");
+          $("t2").textContent = r.meta.aviso_titulo || "Aviso de privacidad";
+          $("avisoTexto").innerHTML = r.meta.aviso;
+          $("acepto").onchange = () => { $("b2").disabled = !$("acepto").checked; };
+          $("b2").onclick = async () => {
+            $("b2").disabled = true;
+            r.meta.aviso_aceptado_utc = new Date().toISOString();
+            try { await continuar(r); } catch (e) { $("m2").textContent = e.message; $("b2").disabled = false; }
+          };
+        } else { await continuar(r); }
+      } catch (e) { $("m1").style.color = "#b91c1c"; $("m1").textContent = e.message || "No fue posible abrir."; $("b1").disabled = false; }
+    });
+  }
+  iniciar();
+})();
+</script>
+</body>
+</html>
